@@ -227,7 +227,7 @@ body {
   background: transparent;
   border: 1px solid var(--border-color);
   color: var(--text-main);
-  padding: 7px 13px;
+  padding: 8px 13px;
   border-radius: 8px;
   font-family: inherit;
   font-size: 12.5px;
@@ -451,6 +451,75 @@ body {
 .text-warning { color: var(--warning); }
 .text-extra   { color: var(--extra); }
 
+/* CAIXA DE LANÇAMENTO DE DATA */
+.entry-box {
+  background: var(--bg-muted);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 16px;
+  margin-bottom: 18px;
+}
+
+.entry-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.entry-field label {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-bottom: 5px;
+}
+
+.entry-field input {
+  width: 100%;
+  padding: 8px 10px;
+  background: var(--bg-input);
+  color: var(--text-main);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 13.5px;
+}
+
+.entry-field input:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.day-preview-box,
+.total-preview-box {
+  padding: 8px 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  min-height: 37px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.total-preview-box {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.entry-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 /* TABELA DESKTOP & CARDS MOBILE */
 .table-responsive {
   overflow-x: auto;
@@ -483,6 +552,13 @@ body {
   background-color: var(--bg-weekend);
 }
 
+.empty-state-cell {
+  text-align: center;
+  padding: 28px 16px !important;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
 .badge-type {
   display: inline-block;
   padding: 3px 8px;
@@ -502,39 +578,37 @@ body {
   color: var(--extra);
 }
 
-.time-input {
-  padding: 6px 8px;
-  background: var(--bg-input);
-  color: var(--text-main);
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  font-family: inherit;
-  font-size: 13px;
-  width: 102px;
-}
-
-.time-input:focus {
-  outline: none;
-  border-color: var(--primary);
-}
-
 .day-total {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
-.btn-clear-row {
+.row-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.btn-link-edit {
   background: none;
   border: none;
-  color: var(--text-muted);
+  color: var(--primary);
   font-family: inherit;
   font-size: 12px;
+  font-weight: 600;
   cursor: pointer;
   text-decoration: underline;
 }
 
-.btn-clear-row:hover {
+.btn-clear-row {
+  background: none;
+  border: none;
   color: var(--danger);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
 }
 
 /* TOAST */
@@ -594,7 +668,6 @@ body {
     padding: 0 12px 36px;
   }
 
-  /* 2 colunas compactas nos cards de resumo */
   .summary-grid {
     grid-template-columns: repeat(2, 1fr);
     gap: 10px;
@@ -662,6 +735,24 @@ body {
     font-size: 11px;
   }
 
+  .entry-box {
+    padding: 12px;
+  }
+
+  .entry-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+
+  .entry-field input {
+    font-size: 14px;
+    padding: 8px 9px;
+  }
+
+  .entry-actions .btn-primary {
+    flex: 1;
+  }
+
   /* Transforma cada linha da tabela em um Card organizado no celular */
   .timesheet-table thead {
     display: none;
@@ -703,20 +794,20 @@ body {
     color: var(--text-muted);
   }
 
-  .time-input {
-    width: 125px;
-    font-size: 14px; /* Evita zoom automático no iOS/Android */
-    padding: 6px 10px;
+  .timesheet-table td.empty-state-cell {
+    display: block;
+    text-align: center;
   }
 
-  .day-total {
-    font-size: 14px;
+  .timesheet-table td.empty-state-cell::before {
+    display: none;
   }
 }
 
 @media (max-width: 380px) {
   .summary-grid,
-  .weekly-grid {
+  .weekly-grid,
+  .entry-grid {
     grid-template-columns: 1fr;
   }
 }
