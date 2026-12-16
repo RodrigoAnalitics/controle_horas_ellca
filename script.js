@@ -3,11 +3,14 @@
  * Cole abaixo a URL gerada ao implantar o Code.gs como App da Web.
  * Se deixar vazio (""), o sistema roda em modo local/demonstração para testes.
  */
-const API_URL = "https://script.google.com/macros/s/AKfycbxiPPt4LEg5sj0CMsodJfhzFfjB5JUZdLIlJYW9KrImVYZ-s8a09pU5ucmj-Im5pYrNoA/exec";
+const API_URL = "";
 
 // Meta semanal padrão: 42 horas = 2520 minutos (5 dias úteis = 8h24m ou 504 min/dia)
 const META_SEMANAL_MIN = 42 * 60;
 const META_DIARIA_UTIL_MIN = META_SEMANAL_MIN / 5; // 504 minutos (08:24)
+
+// Referência diária parcial solicitada (8h = 480 min) para indicar extra (>8h) ou devendo (<8h) no dia
+const REF_DIARIA_PARCIAL_MIN = 8 * 60; // 480 minutos (08:00)
 
 const DIAS_SEMANA_PT = [
   "Domingo",
@@ -21,7 +24,7 @@ const DIAS_SEMANA_PT = [
 
 let currentUser = null;
 let currentCycle = null;
-let cycleDays = []; // Estrutura completa dos dias do ciclo (para contar dias úteis e distribuir semanas)
+let cycleDays = [];
 
 // Base de exemplo para modo demonstração caso API_URL ainda não esteja configurada
 const DEMO_EFETIVO = [
@@ -111,6 +114,49 @@ function showToast(msg) {
   toast.textContent = msg;
   toast.classList.remove("hidden");
   setTimeout(() => toast.classList.add("hidden"), 3200);
+}
+
+/**
+ * Calcula o saldo parcial de um dia:
+ * - Se for fim de semana (Sáb/Dom): 100% do tempo é hora extra.
+ * - Se for dia útil (Seg a Sex): compara com 8h00 (480 min).
+ *   > 8h00 => Extra (+HH:MM)
+ *   < 8h00 => Devendo (-HH:MM)
+ *   = 8h00 => 00:00 (Ok)
+ */
+function calcularSaldoParcialDia(totalMin, isWeekend) {
+  if (totalMin <= 0) {
+    return { diffMin: 0, texto: "00:00", classe: "neutral" };
+  }
+
+  if (isWeekend) {
+    return {
+      diffMin: totalMin,
+      texto: `+${minutosParaHHMM(totalMin)} extra (FDS)`,
+      classe: "extra-fds"
+    };
+  }
+
+  const diff = totalMin - REF_DIARIA_PARCIAL_MIN;
+  if (diff > 0) {
+    return {
+      diffMin: diff,
+      texto: `+${minutosParaHHMM(diff)} extra`,
+      classe: "positive"
+    };
+  } else if (diff < 0) {
+    return {
+      diffMin: diff,
+      texto: `-${minutosParaHHMM(Math.abs(diff))} devendo`,
+      classe: "negative"
+    };
+  } else {
+    return {
+      diffMin: 0,
+      texto: "00:00 (8h exatas)",
+      classe: "neutral"
+    };
+  }
 }
 
 // ==========================================
@@ -303,7 +349,6 @@ function aoAlterarDataFormulario() {
 
   previewDiaEl.innerHTML = `<span>${diaObj.diaSemanaNome}</span> ${badge}`;
 
-  // Se já existir lançamento nessa data, preenche os campos para facilitar edição
   if (diaObj.entrada || diaObj.saida) {
     entradaInput.value = diaObj.entrada;
     almocoInput.value = diaObj.almoco;
@@ -320,11 +365,22 @@ function aoAlterarDataFormulario() {
 }
 
 function atualizarPreviewTotalFormulario() {
+  const dataISO = document.getElementById("entry-date").value;
+  const diaObj = cycleDays.find(d => d.dataISO === dataISO);
+  const isWeekend = diaObj ? diaObj.isWeekend : false;
+
   const ent = document.getElementById("entry-entrada").value;
   const alm = document.getElementById("entry-almoco").value;
   const sai = document.getElementById("entry-saida").value;
+
   const totalMin = calcularMinutosValores(ent, alm, sai);
-  document.getElementById("entry-total-preview").textContent = minutosParaHHMM(totalMin);
+  const saldoInfo = calcularSaldoParcialDia(totalMin, isWeekend);
+
+  const previewEl = document.getElementById("entry-total-preview");
+  previewEl.innerHTML = `
+    <span>${minutosParaHHMM(totalMin)}</span>
+    <small class="saldo-pill ${saldoInfo.classe}">${saldoInfo.texto}</small>
+  `;
 }
 
 document.getElementById("entry-date").addEventListener("change", aoAlterarDataFormulario);
@@ -483,6 +539,7 @@ function recalcularTudo() {
   let diasUteisCount = 0;
   let totalMinNormais = 0;
   let totalMinExtrasFds = 0;
+  let totalMinExtrasDiarias = 0;
 
   const semanasMap = new Map();
 
@@ -492,6 +549,9 @@ function recalcularTudo() {
     if (!dia.isWeekend) {
       diasUteisCount++;
       totalMinNormais += dia.totalMin;
+      if (dia.totalMin > REF_DIARIA_PARCIAL_MIN) {
+        totalMinExtrasDiarias += (dia.totalMin - REF_DIARIA_PARCIAL_MIN);
+      }
     } else {
       totalMinExtrasFds += dia.totalMin;
     }
@@ -540,7 +600,10 @@ function recalcularTudo() {
     statusMetaEl.textContent = `Faltam ${minutosParaHHMM(Math.abs(saldoCicloMin))} para bater a meta`;
   }
 
-  document.getElementById("horas-extras-fds-display").textContent = minutosParaHHMM(totalMinExtrasFds);
+  const totalExtrasCombinado = totalMinExtrasFds + totalMinExtrasDiarias;
+  document.getElementById("horas-extras-total-display").textContent = minutosParaHHMM(totalExtrasCombinado);
+  document.getElementById("horas-extras-detalhe").textContent =
+    `FDS: ${minutosParaHHMM(totalMinExtrasFds)} | Diário (+8h): ${minutosParaHHMM(totalMinExtrasDiarias)}`;
 
   renderizarCardsSemanais(Array.from(semanasMap.values()));
 }
@@ -594,7 +657,7 @@ function renderizarTabela() {
   if (diasLancados.length === 0) {
     tbody.innerHTML = `
       <tr>
-        <td colspan="9" class="empty-state-cell">
+        <td colspan="10" class="empty-state-cell">
           Nenhum horário lançado neste ciclo ainda. Escolha uma data acima para começar.
         </td>
       </tr>
@@ -610,6 +673,8 @@ function renderizarTabela() {
       ? `<span class="badge-type badge-extra">Hora Extra (FDS)</span>`
       : `<span class="badge-type badge-normal">Dia Útil</span>`;
 
+    const saldoInfo = calcularSaldoParcialDia(dia.totalMin, dia.isWeekend);
+
     tr.innerHTML = `
       <td data-label="Data"><strong>${dia.dataBR}</strong></td>
       <td data-label="Dia da Semana">${dia.diaSemanaNome}</td>
@@ -620,6 +685,9 @@ function renderizarTabela() {
       <td data-label="Saída">${dia.saida}</td>
       <td data-label="Total do Dia" class="day-total ${dia.isWeekend ? 'text-extra' : ''}">
         ${minutosParaHHMM(dia.totalMin)}
+      </td>
+      <td data-label="Saldo Dia (Ref. 8h)">
+        <span class="saldo-pill ${saldoInfo.classe}">${saldoInfo.texto}</span>
       </td>
       <td data-label="Ações">
         <div class="row-actions">
@@ -632,7 +700,6 @@ function renderizarTabela() {
     tbody.appendChild(tr);
   });
 
-  // Botão Editar: carrega a data de volta no formulário superior
   tbody.querySelectorAll(".btn-link-edit").forEach(btn => {
     btn.addEventListener("click", (e) => {
       const iso = e.target.dataset.iso;
@@ -643,7 +710,6 @@ function renderizarTabela() {
     });
   });
 
-  // Botão Excluir: remove o lançamento daquela data e recalcula tudo
   tbody.querySelectorAll(".btn-clear-row").forEach(btn => {
     btn.addEventListener("click", (e) => {
       const iso = e.target.dataset.iso;
