@@ -112,9 +112,9 @@
         </div>
 
         <div class="summary-card highlight-extra">
-          <span class="card-label">Horas Extras (Sáb e Dom)</span>
-          <strong class="card-value" id="horas-extras-fds-display">00:00</strong>
-          <span class="card-sub">Contabilizado 100% como extra</span>
+          <span class="card-label">Horas Extras Totais</span>
+          <strong class="card-value" id="horas-extras-total-display">00:00</strong>
+          <span class="card-sub" id="horas-extras-detalhe">FDS: 00:00 | Diário (+8h): 00:00</span>
         </div>
       </div>
 
@@ -145,12 +145,12 @@
         <!-- FORMULÁRIO DE INSERÇÃO / EDIÇÃO DE DATA -->
         <form id="entry-form" class="entry-box" autocomplete="off">
           <div class="entry-grid">
-            <div class="entry-field">
+            <div class="entry-field entry-field-date">
               <label for="entry-date">Data</label>
               <input type="date" id="entry-date" required />
             </div>
 
-            <div class="entry-field">
+            <div class="entry-field entry-field-day">
               <label>Dia / Tipo</label>
               <div id="entry-day-preview" class="day-preview-box">Selecione uma data</div>
             </div>
@@ -170,9 +170,12 @@
               <input type="time" id="entry-saida" required />
             </div>
 
-            <div class="entry-field">
-              <label>Total Previsto</label>
-              <div id="entry-total-preview" class="total-preview-box">00:00</div>
+            <div class="entry-field entry-field-total">
+              <label>Total &amp; Saldo do Dia (Ref. 08:00)</label>
+              <div id="entry-total-preview" class="total-preview-box">
+                <span>00:00</span>
+                <small class="saldo-pill neutral">00:00</small>
+              </div>
             </div>
           </div>
 
@@ -195,6 +198,7 @@
                 <th>Almoço</th>
                 <th>Saída</th>
                 <th>Total do Dia</th>
+                <th>Saldo Dia (Ref. 8h)</th>
                 <th>Ações</th>
               </tr>
             </thead>
