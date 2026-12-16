@@ -123,37 +123,79 @@
         <div class="panel-header">
           <div>
             <h3>Resumo Semanal (Meta: 42:00 / semana)</h3>
-            <p class="panel-subtitle">Acompanhamento de segunda a sexta-feira dentro do ciclo selecionado</p>
+            <p class="panel-subtitle">Distribuição automática de segunda a sexta-feira dentro do ciclo selecionado</p>
           </div>
         </div>
         <div id="weekly-cards-container" class="weekly-grid"></div>
       </section>
 
-      <!-- LANÇAMENTO DIÁRIO -->
+      <!-- LANÇAMENTO DIÁRIO POR DATA ESCOLHIDA -->
       <section class="panel-box">
         <div class="panel-header">
           <div>
             <h3>Folha de Apontamento Diário</h3>
-            <p class="panel-subtitle">Preencha entrada, almoço e saída em cada dia. Sábados e domingos entram como hora extra.</p>
+            <p class="panel-subtitle">Escolha a data do ciclo, informe entrada, almoço e saída, e adicione à lista.</p>
           </div>
           <div class="header-actions">
             <span id="save-status" class="save-indicator"></span>
-            <button type="button" id="btn-save-all" class="btn-primary btn-sm">Salvar Alterações</button>
+            <button type="button" id="btn-save-all" class="btn-primary btn-sm">Salvar na Planilha</button>
           </div>
         </div>
 
+        <!-- FORMULÁRIO DE INSERÇÃO / EDIÇÃO DE DATA -->
+        <form id="entry-form" class="entry-box" autocomplete="off">
+          <div class="entry-grid">
+            <div class="entry-field">
+              <label for="entry-date">Data</label>
+              <input type="date" id="entry-date" required />
+            </div>
+
+            <div class="entry-field">
+              <label>Dia / Tipo</label>
+              <div id="entry-day-preview" class="day-preview-box">Selecione uma data</div>
+            </div>
+
+            <div class="entry-field">
+              <label for="entry-entrada">Entrada</label>
+              <input type="time" id="entry-entrada" required />
+            </div>
+
+            <div class="entry-field">
+              <label for="entry-almoco">Almoço (HH:MM)</label>
+              <input type="time" id="entry-almoco" value="01:00" required />
+            </div>
+
+            <div class="entry-field">
+              <label for="entry-saida">Saída</label>
+              <input type="time" id="entry-saida" required />
+            </div>
+
+            <div class="entry-field">
+              <label>Total Previsto</label>
+              <div id="entry-total-preview" class="total-preview-box">00:00</div>
+            </div>
+          </div>
+
+          <div class="entry-actions">
+            <button type="submit" id="btn-add-entry" class="btn-primary btn-sm">Lançar Horário</button>
+            <button type="button" id="btn-clear-form" class="btn-ghost">Limpar Campos</button>
+          </div>
+        </form>
+
+        <!-- TABELA / LISTA APENAS DOS DIAS LANÇADOS -->
         <div class="table-responsive">
           <table class="timesheet-table">
             <thead>
               <tr>
                 <th>Data</th>
                 <th>Dia da Semana</th>
+                <th>Semana</th>
                 <th>Tipo</th>
                 <th>Entrada</th>
-                <th>Almoço (HH:MM)</th>
+                <th>Almoço</th>
                 <th>Saída</th>
                 <th>Total do Dia</th>
-                <th>Ação</th>
+                <th>Ações</th>
               </tr>
             </thead>
             <tbody id="timesheet-body"></tbody>
