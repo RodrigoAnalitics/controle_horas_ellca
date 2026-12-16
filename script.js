@@ -3,7 +3,7 @@
  * Cole abaixo a URL gerada ao implantar o Code.gs como App da Web.
  * Se deixar vazio (""), o sistema roda em modo local/demonstração para testes.
  */
-const API_URL = "https://script.google.com/macros/s/AKfycbxiPPt4LEg5sj0CMsodJfhzFfjB5JUZdLIlJYW9KrImVYZ-s8a09pU5ucmj-Im5pYrNoA/exec";
+const API_URL = "";
 
 // Meta semanal padrão: 42 horas = 2520 minutos (5 dias úteis = 8h24m ou 504 min/dia)
 const META_SEMANAL_MIN = 42 * 60;
@@ -21,7 +21,7 @@ const DIAS_SEMANA_PT = [
 
 let currentUser = null;
 let currentCycle = null;
-let cycleDays = [];
+let cycleDays = []; // Estrutura completa dos dias do ciclo (para contar dias úteis e distribuir semanas)
 
 // Base de exemplo para modo demonstração caso API_URL ainda não esteja configurada
 const DEMO_EFETIVO = [
@@ -263,6 +263,115 @@ async function iniciarPainel() {
 }
 
 // ==========================================
+// CONTROLE DO FORMULÁRIO DE DATA ESCOLHIDA
+// ==========================================
+
+function configurarLimitsDataCiclo() {
+  const [inicioStr, fimStr] = currentCycle.split("_");
+  const dateInput = document.getElementById("entry-date");
+  dateInput.min = inicioStr;
+  dateInput.max = fimStr;
+
+  const hojeISO = formatarDataISO(new Date());
+  if (hojeISO >= inicioStr && hojeISO <= fimStr) {
+    dateInput.value = hojeISO;
+  } else {
+    dateInput.value = inicioStr;
+  }
+
+  aoAlterarDataFormulario();
+}
+
+function aoAlterarDataFormulario() {
+  const dataISO = document.getElementById("entry-date").value;
+  const previewDiaEl = document.getElementById("entry-day-preview");
+  const almocoInput = document.getElementById("entry-almoco");
+  const entradaInput = document.getElementById("entry-entrada");
+  const saidaInput = document.getElementById("entry-saida");
+  const btnAdd = document.getElementById("btn-add-entry");
+
+  const diaObj = cycleDays.find(d => d.dataISO === dataISO);
+  if (!diaObj) {
+    previewDiaEl.innerHTML = `<span class="text-warning">Fora do ciclo</span>`;
+    atualizarPreviewTotalFormulario();
+    return;
+  }
+
+  const badge = diaObj.isWeekend
+    ? `<span class="badge-type badge-extra">Extra (FDS)</span>`
+    : `<span class="badge-type badge-normal">Sem. ${diaObj.semanaIndex}</span>`;
+
+  previewDiaEl.innerHTML = `<span>${diaObj.diaSemanaNome}</span> ${badge}`;
+
+  // Se já existir lançamento nessa data, preenche os campos para facilitar edição
+  if (diaObj.entrada || diaObj.saida) {
+    entradaInput.value = diaObj.entrada;
+    almocoInput.value = diaObj.almoco;
+    saidaInput.value = diaObj.saida;
+    btnAdd.textContent = "Atualizar Horário";
+  } else {
+    entradaInput.value = "";
+    saidaInput.value = "";
+    almocoInput.value = diaObj.isWeekend ? "00:00" : "01:00";
+    btnAdd.textContent = "Lançar Horário";
+  }
+
+  atualizarPreviewTotalFormulario();
+}
+
+function atualizarPreviewTotalFormulario() {
+  const ent = document.getElementById("entry-entrada").value;
+  const alm = document.getElementById("entry-almoco").value;
+  const sai = document.getElementById("entry-saida").value;
+  const totalMin = calcularMinutosValores(ent, alm, sai);
+  document.getElementById("entry-total-preview").textContent = minutosParaHHMM(totalMin);
+}
+
+document.getElementById("entry-date").addEventListener("change", aoAlterarDataFormulario);
+document.getElementById("entry-entrada").addEventListener("input", atualizarPreviewTotalFormulario);
+document.getElementById("entry-almoco").addEventListener("input", atualizarPreviewTotalFormulario);
+document.getElementById("entry-saida").addEventListener("input", atualizarPreviewTotalFormulario);
+
+document.getElementById("btn-clear-form").addEventListener("click", () => {
+  document.getElementById("entry-entrada").value = "";
+  document.getElementById("entry-saida").value = "";
+  const dataISO = document.getElementById("entry-date").value;
+  const diaObj = cycleDays.find(d => d.dataISO === dataISO);
+  document.getElementById("entry-almoco").value = diaObj && diaObj.isWeekend ? "00:00" : "01:00";
+  document.getElementById("btn-add-entry").textContent = "Lançar Horário";
+  atualizarPreviewTotalFormulario();
+});
+
+document.getElementById("entry-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const dataISO = document.getElementById("entry-date").value;
+  const entrada = document.getElementById("entry-entrada").value;
+  const almoco = document.getElementById("entry-almoco").value || "00:00";
+  const saida = document.getElementById("entry-saida").value;
+
+  const diaObj = cycleDays.find(d => d.dataISO === dataISO);
+  if (!diaObj) {
+    showToast("Selecione uma data válida dentro do ciclo atual.");
+    return;
+  }
+
+  if (!entrada || !saida) {
+    showToast("Informe os horários de entrada e saída.");
+    return;
+  }
+
+  diaObj.entrada = entrada;
+  diaObj.almoco = almoco;
+  diaObj.saida = saida;
+
+  recalcularTudo();
+  renderizarTabela();
+  document.getElementById("save-status").textContent = "Alterações não salvas na planilha";
+  document.getElementById("btn-add-entry").textContent = "Atualizar Horário";
+  showToast(`Horário registrado para ${diaObj.dataBR} (${diaObj.diaSemanaNome}).`);
+});
+
+// ==========================================
 // CARREGAMENTO E SALVAMENTO DE REGISTROS
 // ==========================================
 
@@ -298,6 +407,7 @@ async function carregarCicloSelecionado() {
 
   recalcularTudo();
   renderizarTabela();
+  configurarLimitsDataCiclo();
 }
 
 document.getElementById("btn-save-all").addEventListener("click", async () => {
@@ -307,7 +417,7 @@ document.getElementById("btn-save-all").addEventListener("click", async () => {
   statusEl.textContent = "Salvando...";
 
   const payloadRegistros = cycleDays
-    .filter(d => d.entrada || d.saida)
+    .filter(d => d.entrada && d.saida)
     .map(d => ({
       ciclo: currentCycle,
       matricula: currentUser.matricula,
@@ -356,10 +466,10 @@ document.getElementById("btn-save-all").addEventListener("click", async () => {
 // CÁLCULOS DE META, SEMANA E HORAS EXTRAS
 // ==========================================
 
-function calcularMinutosDia(dia) {
-  const ent = hhmmParaMinutos(dia.entrada);
-  const sai = hhmmParaMinutos(dia.saida);
-  const alm = hhmmParaMinutos(dia.almoco) || 0;
+function calcularMinutosValores(entradaStr, almocoStr, saidaStr) {
+  const ent = hhmmParaMinutos(entradaStr);
+  const sai = hhmmParaMinutos(saidaStr);
+  const alm = hhmmParaMinutos(almocoStr) || 0;
 
   if (ent === null || sai === null) return 0;
   let diff = sai - ent - alm;
@@ -377,7 +487,7 @@ function recalcularTudo() {
   const semanasMap = new Map();
 
   cycleDays.forEach(dia => {
-    dia.totalMin = calcularMinutosDia(dia);
+    dia.totalMin = calcularMinutosValores(dia.entrada, dia.almoco, dia.saida);
 
     if (!dia.isWeekend) {
       diasUteisCount++;
@@ -472,14 +582,27 @@ function renderizarCardsSemanais(semanas) {
 }
 
 // ==========================================
-// RENDERIZAÇÃO DA TABELA DIÁRIA (COM DATA-LABELS PARA MOBILE)
+// RENDERIZAÇÃO DA LISTA DE DIAS LANÇADOS
 // ==========================================
 
 function renderizarTabela() {
   const tbody = document.getElementById("timesheet-body");
   tbody.innerHTML = "";
 
-  cycleDays.forEach((dia, idx) => {
+  const diasLancados = cycleDays.filter(d => d.entrada && d.saida);
+
+  if (diasLancados.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="9" class="empty-state-cell">
+          Nenhum horário lançado neste ciclo ainda. Escolha uma data acima para começar.
+        </td>
+      </tr>
+    `;
+    return;
+  }
+
+  diasLancados.forEach(dia => {
     const tr = document.createElement("tr");
     if (dia.isWeekend) tr.classList.add("row-weekend");
 
@@ -490,42 +613,53 @@ function renderizarTabela() {
     tr.innerHTML = `
       <td data-label="Data"><strong>${dia.dataBR}</strong></td>
       <td data-label="Dia da Semana">${dia.diaSemanaNome}</td>
+      <td data-label="Semana">Semana ${dia.semanaIndex}</td>
       <td data-label="Tipo">${badge}</td>
-      <td data-label="Entrada"><input type="time" class="time-input" data-idx="${idx}" data-field="entrada" value="${dia.entrada}"></td>
-      <td data-label="Almoço"><input type="time" class="time-input" data-idx="${idx}" data-field="almoco" value="${dia.almoco}"></td>
-      <td data-label="Saída"><input type="time" class="time-input" data-idx="${idx}" data-field="saida" value="${dia.saida}"></td>
-      <td data-label="Total do Dia" class="day-total ${dia.isWeekend && dia.totalMin > 0 ? 'text-extra' : ''}" id="day-total-${idx}">
+      <td data-label="Entrada">${dia.entrada}</td>
+      <td data-label="Almoço">${dia.almoco}</td>
+      <td data-label="Saída">${dia.saida}</td>
+      <td data-label="Total do Dia" class="day-total ${dia.isWeekend ? 'text-extra' : ''}">
         ${minutosParaHHMM(dia.totalMin)}
       </td>
-      <td data-label="Ação"><button type="button" class="btn-clear-row" data-idx="${idx}">Limpar</button></td>
+      <td data-label="Ações">
+        <div class="row-actions">
+          <button type="button" class="btn-link-edit" data-iso="${dia.dataISO}">Editar</button>
+          <button type="button" class="btn-clear-row" data-iso="${dia.dataISO}">Excluir</button>
+        </div>
+      </td>
     `;
 
     tbody.appendChild(tr);
   });
 
-  tbody.querySelectorAll(".time-input").forEach(input => {
-    input.addEventListener("change", (e) => {
-      const idx = Number(e.target.dataset.idx);
-      const field = e.target.dataset.field;
-      cycleDays[idx][field] = e.target.value;
-
-      recalcularTudo();
-      const totalCell = document.getElementById(`day-total-${idx}`);
-      totalCell.textContent = minutosParaHHMM(cycleDays[idx].totalMin);
-      document.getElementById("save-status").textContent = "Alterações não salvas";
+  // Botão Editar: carrega a data de volta no formulário superior
+  tbody.querySelectorAll(".btn-link-edit").forEach(btn => {
+    btn.addEventListener("click", (e) => {
+      const iso = e.target.dataset.iso;
+      const dateInput = document.getElementById("entry-date");
+      dateInput.value = iso;
+      aoAlterarDataFormulario();
+      dateInput.scrollIntoView({ behavior: "smooth", block: "center" });
     });
   });
 
+  // Botão Excluir: remove o lançamento daquela data e recalcula tudo
   tbody.querySelectorAll(".btn-clear-row").forEach(btn => {
     btn.addEventListener("click", (e) => {
-      const idx = Number(e.target.dataset.idx);
-      cycleDays[idx].entrada = "";
-      cycleDays[idx].saida = "";
-      cycleDays[idx].almoco = cycleDays[idx].isWeekend ? "00:00" : "01:00";
+      const iso = e.target.dataset.iso;
+      const diaObj = cycleDays.find(d => d.dataISO === iso);
+      if (!diaObj) return;
+
+      diaObj.entrada = "";
+      diaObj.saida = "";
+      diaObj.almoco = diaObj.isWeekend ? "00:00" : "01:00";
 
       recalcularTudo();
       renderizarTabela();
-      document.getElementById("save-status").textContent = "Alterações não salvas";
+      if (document.getElementById("entry-date").value === iso) {
+        aoAlterarDataFormulario();
+      }
+      document.getElementById("save-status").textContent = "Alterações não salvas na planilha";
     });
   });
 }
