@@ -1,0 +1,514 @@
+/**
+ * CONFIGURAÇÃO DA API (Google Apps Script Web App)
+ * Cole abaixo a URL gerada ao implantar o Code.gs como App da Web.
+ * Se deixar vazio (""), o sistema roda em modo local/demonstração para testes.
+ */
+const API_URL = "";
+
+// Meta semanal padrão: 42 horas = 2520 minutos (5 dias úteis = 8h24m ou 504 min/dia)
+const META_SEMANAL_MIN = 42 * 60;
+const META_DIARIA_UTIL_MIN = META_SEMANAL_MIN / 5; // 504 minutos (08:24)
+
+const DIAS_SEMANA_PT = [
+  "Domingo",
+  "Segunda-feira",
+  "Terça-feira",
+  "Quarta-feira",
+  "Quinta-feira",
+  "Sexta-feira",
+  "Sábado"
+];
+
+let currentUser = null;
+let currentCycle = null;
+let cycleDays = []; // Array de objetos representando cada dia do ciclo (21 a 20)
+
+// Base de exemplo para modo demonstração caso API_URL ainda não esteja configurada
+const DEMO_EFETIVO = [
+  { matricula: "1001", nome: "João da Silva Santos", cargo: "Analista de Dados", status: "Ativo" },
+  { matricula: "1002", nome: "Maria José Oliveira", cargo: "Coordenadora Operacional", status: "Ativo" }
+];
+
+// ==========================================
+// UTILITÁRIOS DE NORMALIZAÇÃO E TEMPO
+// ==========================================
+
+/**
+ * Remove acentos, espaços duplicados e converte para minúsculas.
+ * Garante que "JOÃO DA SILVA", "joao da silva" e "  João  da Silva " sejam equivalentes.
+ */
+function normalizarTexto(texto) {
+  if (!texto) return "";
+  return String(texto)
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+function hhmmParaMinutos(hhmm) {
+  if (!hhmm || !hhmm.includes(":")) return null;
+  const [h, m] = hhmm.split(":").map(Number);
+  if (isNaN(h) || isNaN(m)) return null;
+  return h * 60 + m;
+}
+
+function minutosParaHHMM(totalMin, mostrarSinal = false) {
+  const sinal = totalMin < 0 ? "-" : (mostrarSinal && totalMin > 0 ? "+" : "");
+  const abs = Math.abs(Math.round(totalMin));
+  const horas = Math.floor(abs / 60);
+  const mins = abs % 60;
+  return `${sinal}${String(horas).padStart(2, "0")}:${String(mins).padStart(2, "0")}`;
+}
+
+function formatarDataISO(dateObj) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+  const d = String(dateObj.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function formatarDataBR(isoStr) {
+  const [y, m, d] = isoStr.split("-");
+  return `${d}/${m}/${y}`;
+}
+
+function showToast(msg) {
+  const toast = document.getElementById("toast");
+  toast.textContent = msg;
+  toast.classList.remove("hidden");
+  setTimeout(() => toast.classList.add("hidden"), 3200);
+}
+
+// ==========================================
+// CICLOS (DIA 21 DE UM MÊS A DIA 20 DO OUTRO)
+// ==========================================
+
+function gerarListaCiclos() {
+  const hoje = new Date();
+  // Se hoje >= dia 21, o ciclo vigente começou neste mês e fecha no dia 20 do próximo.
+  // Se hoje <= dia 20, o ciclo vigente começou no dia 21 do mês passado e fecha dia 20 deste mês.
+  let anoBase = hoje.getFullYear();
+  let mesInicioVig = hoje.getDate() >= 21 ? hoje.getMonth() : hoje.getMonth() - 1;
+
+  const ciclos = [];
+  // Gera 6 ciclos anteriores, o atual e 2 futuros
+  for (let offset = -6; offset <= 2; offset++) {
+    const inicio = new Date(anoBase, mesInicioVig + offset, 21);
+    const fim = new Date(inicio.getFullYear(), inicio.getMonth() + 1, 20);
+
+    const id = `${formatarDataISO(inicio)}_${formatarDataISO(fim)}`;
+    const label = `${formatarDataBR(formatarDataISO(inicio))} a ${formatarDataBR(formatarDataISO(fim))}`;
+    ciclos.push({ id, label, inicio, fim, isAtual: offset === 0 });
+  }
+  return ciclos;
+}
+
+function popularSeletorCiclos() {
+  const select = document.getElementById("cycle-select");
+  const ciclos = gerarListaCiclos();
+  select.innerHTML = "";
+
+  ciclos.forEach(c => {
+    const opt = document.createElement("option");
+    opt.value = c.id;
+    opt.textContent = c.isAtual ? `${c.label} (Atual)` : c.label;
+    if (c.isAtual) opt.selected = true;
+    select.appendChild(opt);
+  });
+
+  currentCycle = select.value;
+  select.addEventListener("change", async (e) => {
+    currentCycle = e.target.value;
+    await carregarCicloSelecionado();
+  });
+}
+
+function construirDiasDoCiclo(cycleId) {
+  const [inicioStr, fimStr] = cycleId.split("_");
+  const [iy, im, id] = inicioStr.split("-").map(Number);
+  const [fy, fm, fd] = fimStr.split("-").map(Number);
+
+  const dataInicio = new Date(iy, im - 1, id);
+  const dataFim = new Date(fy, fm - 1, fd);
+
+  const dias = [];
+  let cursor = new Date(dataInicio);
+  let semanaIndex = 1;
+
+  while (cursor <= dataFim) {
+    const dayOfWeek = cursor.getDay(); // 0 = Dom, 6 = Sáb
+    // Nova semana começa toda segunda-feira (exceto se já for o primeiro dia do ciclo)
+    if (dayOfWeek === 1 && dias.length > 0) {
+      semanaIndex++;
+    }
+
+    const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+    dias.push({
+      dataISO: formatarDataISO(cursor),
+      dataBR: formatarDataBR(formatarDataISO(cursor)),
+      diaSemanaNum: dayOfWeek,
+      diaSemanaNome: DIAS_SEMANA_PT[dayOfWeek],
+      isWeekend,
+      semanaIndex,
+      entrada: "",
+      almoco: isWeekend ? "00:00" : "01:00",
+      saida: "",
+      totalMin: 0
+    });
+
+    cursor.setDate(cursor.getDate() + 1);
+  }
+
+  return dias;
+}
+
+// ==========================================
+// AUTENTICAÇÃO (MATRÍCULA + NOME FLEXÍVEL)
+// ==========================================
+
+document.getElementById("login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const matriculaInput = document.getElementById("matricula").value.trim();
+  const nomeInput = document.getElementById("nome-completo").value.trim();
+  const errorBox = document.getElementById("login-error");
+  const btn = document.getElementById("btn-login");
+
+  errorBox.classList.add("hidden");
+  btn.disabled = true;
+  btn.textContent = "Validando...";
+
+  try {
+    let colaborador = null;
+
+    if (API_URL) {
+      const url = `${API_URL}?action=login&matricula=${encodeURIComponent(matriculaInput)}&nome=${encodeURIComponent(nomeInput)}`;
+      const resp = await fetch(url);
+      const data = await resp.json();
+      if (!data.success) {
+        throw new Error(data.message || "Matrícula ou nome não conferem com o efetivo.");
+      }
+      colaborador = data.colaborador;
+    } else {
+      // Modo demonstração local
+      const nomeNorm = normalizarTexto(nomeInput);
+      const encontrado = DEMO_EFETIVO.find(
+        item =>
+          String(item.matricula).trim() === matriculaInput &&
+          normalizarTexto(item.nome) === nomeNorm &&
+          normalizarTexto(item.status) === "ativo"
+      );
+      if (!encontrado) {
+        throw new Error("Colaborador não encontrado. (Modo Demo: use Matrícula 1001 e Nome 'João da Silva Santos')");
+      }
+      colaborador = encontrado;
+    }
+
+    currentUser = colaborador;
+    iniciarPainel();
+  } catch (err) {
+    errorBox.textContent = err.message;
+    errorBox.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Entrar no Sistema";
+  }
+});
+
+document.getElementById("btn-logout").addEventListener("click", () => {
+  currentUser = null;
+  document.getElementById("dashboard-view").classList.add("hidden");
+  document.getElementById("login-view").classList.remove("hidden");
+  document.getElementById("login-form").reset();
+});
+
+async function iniciarPainel() {
+  document.getElementById("login-view").classList.add("hidden");
+  document.getElementById("dashboard-view").classList.remove("hidden");
+
+  document.getElementById("user-name-display").textContent = currentUser.nome;
+  document.getElementById("user-meta-display").textContent =
+    `Matrícula: ${currentUser.matricula} | Cargo/Setor: ${currentUser.cargo || "Não informado"}`;
+
+  popularSeletorCiclos();
+  await carregarCicloSelecionado();
+}
+
+// ==========================================
+// CARREGAMENTO E SALVAMENTO DE REGISTROS
+// ==========================================
+
+async function carregarCicloSelecionado() {
+  cycleDays = construirDiasDoCiclo(currentCycle);
+  let registrosSalvos = [];
+
+  if (API_URL) {
+    try {
+      const url = `${API_URL}?action=getRegistros&matricula=${encodeURIComponent(currentUser.matricula)}&ciclo=${encodeURIComponent(currentCycle)}`;
+      const resp = await fetch(url);
+      const data = await resp.json();
+      if (data.success && Array.isArray(data.registros)) {
+        registrosSalvos = data.registros;
+      }
+    } catch (err) {
+      showToast("Erro ao buscar registros da planilha.");
+    }
+  } else {
+    const key = `ponto_${currentUser.matricula}_${currentCycle}`;
+    const raw = localStorage.getItem(key);
+    if (raw) registrosSalvos = JSON.parse(raw);
+  }
+
+  // Mescla registros salvos nos dias do ciclo
+  registrosSalvos.forEach(reg => {
+    const dia = cycleDays.find(d => d.dataISO === reg.dataISO);
+    if (dia) {
+      dia.entrada = reg.entrada || "";
+      dia.almoco = reg.almoco || (dia.isWeekend ? "00:00" : "01:00");
+      dia.saida = reg.saida || "";
+    }
+  });
+
+  recalcularTudo();
+  renderizarTabela();
+}
+
+document.getElementById("btn-save-all").addEventListener("click", async () => {
+  const btn = document.getElementById("btn-save-all");
+  const statusEl = document.getElementById("save-status");
+  btn.disabled = true;
+  statusEl.textContent = "Salvando...";
+
+  // Filtra apenas dias que possuem entrada ou saída preenchida
+  const payloadRegistros = cycleDays
+    .filter(d => d.entrada || d.saida)
+    .map(d => ({
+      ciclo: currentCycle,
+      matricula: currentUser.matricula,
+      nome: currentUser.nome,
+      dataISO: d.dataISO,
+      dataBR: d.dataBR,
+      diaSemana: d.diaSemanaNome,
+      entrada: d.entrada,
+      almoco: d.almoco,
+      saida: d.saida,
+      totalHoras: minutosParaHHMM(d.totalMin),
+      totalMinutos: d.totalMin,
+      tipo: d.isWeekend ? "Extra Fim de Semana" : "Normal"
+    }));
+
+  try {
+    if (API_URL) {
+      const resp = await fetch(API_URL, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          action: "saveRegistros",
+          matricula: currentUser.matricula,
+          ciclo: currentCycle,
+          registros: payloadRegistros
+        })
+      });
+      const result = await resp.json();
+      if (!result.success) throw new Error(result.message || "Falha ao salvar.");
+    } else {
+      const key = `ponto_${currentUser.matricula}_${currentCycle}`;
+      localStorage.setItem(key, JSON.stringify(payloadRegistros));
+    }
+
+    statusEl.textContent = `Salvo às ${new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`;
+    showToast("Registros salvos com sucesso!");
+  } catch (err) {
+    statusEl.textContent = "Erro ao salvar";
+    showToast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// ==========================================
+// CÁLCULOS DE META, SEMANA E HORAS EXTRAS
+// ==========================================
+
+function calcularMinutosDia(dia) {
+  const ent = hhmmParaMinutos(dia.entrada);
+  const sai = hhmmParaMinutos(dia.saida);
+  const alm = hhmmParaMinutos(dia.almoco) || 0;
+
+  if (ent === null || sai === null) return 0;
+  let diff = sai - ent - alm;
+  // Suporte caso turno vire a meia-noite
+  if (sai < ent) {
+    diff = (24 * 60 - ent) + sai - alm;
+  }
+  return Math.max(0, diff);
+}
+
+function recalcularTudo() {
+  let diasUteisCount = 0;
+  let totalMinNormais = 0;
+  let totalMinExtrasFds = 0;
+
+  const semanasMap = new Map();
+
+  cycleDays.forEach(dia => {
+    dia.totalMin = calcularMinutosDia(dia);
+
+    if (!dia.isWeekend) {
+      diasUteisCount++;
+      totalMinNormais += dia.totalMin;
+    } else {
+      totalMinExtrasFds += dia.totalMin;
+    }
+
+    // Agrupamento semanal
+    if (!semanasMap.has(dia.semanaIndex)) {
+      semanasMap.set(dia.semanaIndex, {
+        index: dia.semanaIndex,
+        inicioBR: dia.dataBR,
+        fimBR: dia.dataBR,
+        diasUteis: 0,
+        minNormais: 0,
+        minExtrasFds: 0
+      });
+    }
+    const sem = semanasMap.get(dia.semanaIndex);
+    sem.fimBR = dia.dataBR;
+    if (!dia.isWeekend) {
+      sem.diasUteis++;
+      sem.minNormais += dia.totalMin;
+    } else {
+      sem.minExtrasFds += dia.totalMin;
+    }
+  });
+
+  // Meta proporcional aos dias úteis do ciclo (42h/sem = 8h24m por dia útil)
+  const metaCicloMin = Math.round(diasUteisCount * META_DIARIA_UTIL_MIN);
+  const saldoCicloMin = totalMinNormais - metaCicloMin;
+  const pct = metaCicloMin > 0 ? Math.min(100, Math.round((totalMinNormais / metaCicloMin) * 100)) : 0;
+
+  // Atualiza Cards Principais
+  document.getElementById("dias-uteis-count").textContent = diasUteisCount;
+  document.getElementById("meta-ciclo-display").textContent = minutosParaHHMM(metaCicloMin);
+  document.getElementById("horas-normais-display").textContent = minutosParaHHMM(totalMinNormais);
+  document.getElementById("progresso-ciclo-bar").style.width = `${pct}%`;
+  document.getElementById("progresso-ciclo-pct").textContent = `${pct}% da meta concluída`;
+
+  const saldoEl = document.getElementById("saldo-ciclo-display");
+  const statusMetaEl = document.getElementById("status-meta-ciclo");
+  saldoEl.textContent = minutosParaHHMM(saldoCicloMin, true);
+
+  if (saldoCicloMin >= 0) {
+    saldoEl.className = "card-value text-success";
+    statusMetaEl.textContent = saldoCicloMin === 0
+      ? "Meta exata do ciclo atingida!"
+      : `Meta batida! Excedente de ${minutosParaHHMM(saldoCicloMin)}`;
+  } else {
+    saldoEl.className = "card-value text-warning";
+    statusMetaEl.textContent = `Faltam ${minutosParaHHMM(Math.abs(saldoCicloMin))} para bater a meta`;
+  }
+
+  document.getElementById("horas-extras-fds-display").textContent = minutosParaHHMM(totalMinExtrasFds);
+
+  renderizarCardsSemanais(Array.from(semanasMap.values()));
+}
+
+function renderizarCardsSemanais(semanas) {
+  const container = document.getElementById("weekly-cards-container");
+  container.innerHTML = "";
+
+  semanas.forEach(sem => {
+    // Se a semana dentro do ciclo tiver os 5 dias úteis, meta = 42:00.
+    // Nas semanas de borda (início dia 21 ou fim dia 20), calcula proporcional aos dias úteis daquela fatia.
+    const metaSemanaMin = Math.round(sem.diasUteis * META_DIARIA_UTIL_MIN);
+    const diff = sem.minNormais - metaSemanaMin;
+
+    let statusHtml = "";
+    if (sem.diasUteis === 0) {
+      statusHtml = `<span class="text-extra">Apenas fim de semana</span>`;
+    } else if (diff >= 0) {
+      statusHtml = `<span class="text-success">Meta batida (+${minutosParaHHMM(diff)})</span>`;
+    } else {
+      statusHtml = `<span class="text-warning">Faltam ${minutosParaHHMM(Math.abs(diff))} (Meta: ${minutosParaHHMM(metaSemanaMin)})</span>`;
+    }
+
+    const extraInfo = sem.minExtrasFds > 0
+      ? `<div class="week-meta-info text-extra">+ ${minutosParaHHMM(sem.minExtrasFds)} extra (FDS)</div>`
+      : "";
+
+    const card = document.createElement("div");
+    card.className = "week-card";
+    card.innerHTML = `
+      <div class="week-card-header">
+        <span class="week-title">Semana ${sem.index}</span>
+        <span class="week-dates">${sem.inicioBR.slice(0, 5)} a ${sem.fimBR.slice(0, 5)}</span>
+      </div>
+      <div class="week-hours">${minutosParaHHMM(sem.minNormais)}</div>
+      <div class="week-meta-info">${statusHtml}</div>
+      ${extraInfo}
+    `;
+    container.appendChild(card);
+  });
+}
+
+// ==========================================
+// RENDERIZAÇÃO DA TABELA DIÁRIA
+// ==========================================
+
+function renderizarTabela() {
+  const tbody = document.getElementById("timesheet-body");
+  tbody.innerHTML = "";
+
+  cycleDays.forEach((dia, idx) => {
+    const tr = document.createElement("tr");
+    if (dia.isWeekend) tr.classList.add("row-weekend");
+
+    const badge = dia.isWeekend
+      ? `<span class="badge-type badge-extra">Hora Extra (FDS)</span>`
+      : `<span class="badge-type badge-normal">Dia Útil</span>`;
+
+    tr.innerHTML = `
+      <td><strong>${dia.dataBR}</strong></td>
+      <td>${dia.diaSemanaNome}</td>
+      <td>${badge}</td>
+      <td><input type="time" class="time-input" data-idx="${idx}" data-field="entrada" value="${dia.entrada}"></td>
+      <td><input type="time" class="time-input" data-idx="${idx}" data-field="almoco" value="${dia.almoco}"></td>
+      <td><input type="time" class="time-input" data-idx="${idx}" data-field="saida" value="${dia.saida}"></td>
+      <td class="day-total ${dia.isWeekend && dia.totalMin > 0 ? 'text-extra' : ''}" id="day-total-${idx}">
+        ${minutosParaHHMM(dia.totalMin)}
+      </td>
+      <td><button type="button" class="btn-clear-row" data-idx="${idx}">Limpar</button></td>
+    `;
+
+    tbody.appendChild(tr);
+  });
+
+  // Listeners de alteração de horário
+  tbody.querySelectorAll(".time-input").forEach(input => {
+    input.addEventListener("change", (e) => {
+      const idx = Number(e.target.dataset.idx);
+      const field = e.target.dataset.field;
+      cycleDays[idx][field] = e.target.value;
+
+      recalcularTudo();
+      const totalCell = document.getElementById(`day-total-${idx}`);
+      totalCell.textContent = minutosParaHHMM(cycleDays[idx].totalMin);
+      document.getElementById("save-status").textContent = "Alterações não salvas";
+    });
+  });
+
+  // Listeners de limpar linha
+  tbody.querySelectorAll(".btn-clear-row").forEach(btn => {
+    btn.addEventListener("click", (e) => {
+      const idx = Number(e.target.dataset.idx);
+      cycleDays[idx].entrada = "";
+      cycleDays[idx].saida = "";
+      cycleDays[idx].almoco = cycleDays[idx].isWeekend ? "00:00" : "01:00";
+
+      recalcularTudo();
+      renderizarTabela();
+      document.getElementById("save-status").textContent = "Alterações não salvas";
+    });
+  });
+}
