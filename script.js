@@ -21,7 +21,7 @@ const DIAS_SEMANA_PT = [
 
 let currentUser = null;
 let currentCycle = null;
-let cycleDays = []; // Array de objetos representando cada dia do ciclo (21 a 20)
+let cycleDays = [];
 
 // Base de exemplo para modo demonstração caso API_URL ainda não esteja configurada
 const DEMO_EFETIVO = [
@@ -30,13 +30,45 @@ const DEMO_EFETIVO = [
 ];
 
 // ==========================================
+// GERENCIAMENTO DE TEMA (LIGHT / DARK)
+// ==========================================
+
+function aplicarTema(tema) {
+  document.documentElement.setAttribute("data-theme", tema);
+  localStorage.setItem("ponto_theme", tema);
+
+  const isDark = tema === "dark";
+  document.querySelectorAll(".btn-theme").forEach(btn => {
+    const icon = btn.querySelector(".theme-icon");
+    const label = btn.querySelector(".theme-label");
+    if (icon) icon.textContent = isDark ? "☀️" : "🌙";
+    if (label) {
+      label.textContent = btn.id === "btn-theme-login"
+        ? (isDark ? "Tema Claro" : "Tema Escuro")
+        : (isDark ? "Claro" : "Escuro");
+    }
+  });
+}
+
+function inicializarTema() {
+  const salvo = localStorage.getItem("ponto_theme");
+  const prefereEscuro = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  aplicarTema(salvo || (prefereEscuro ? "dark" : "light"));
+
+  document.querySelectorAll(".btn-theme").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const atual = document.documentElement.getAttribute("data-theme");
+      aplicarTema(atual === "dark" ? "light" : "dark");
+    });
+  });
+}
+
+inicializarTema();
+
+// ==========================================
 // UTILITÁRIOS DE NORMALIZAÇÃO E TEMPO
 // ==========================================
 
-/**
- * Remove acentos, espaços duplicados e converte para minúsculas.
- * Garante que "JOÃO DA SILVA", "joao da silva" e "  João  da Silva " sejam equivalentes.
- */
 function normalizarTexto(texto) {
   if (!texto) return "";
   return String(texto)
@@ -87,13 +119,10 @@ function showToast(msg) {
 
 function gerarListaCiclos() {
   const hoje = new Date();
-  // Se hoje >= dia 21, o ciclo vigente começou neste mês e fecha no dia 20 do próximo.
-  // Se hoje <= dia 20, o ciclo vigente começou no dia 21 do mês passado e fecha dia 20 deste mês.
   let anoBase = hoje.getFullYear();
   let mesInicioVig = hoje.getDate() >= 21 ? hoje.getMonth() : hoje.getMonth() - 1;
 
   const ciclos = [];
-  // Gera 6 ciclos anteriores, o atual e 2 futuros
   for (let offset = -6; offset <= 2; offset++) {
     const inicio = new Date(anoBase, mesInicioVig + offset, 21);
     const fim = new Date(inicio.getFullYear(), inicio.getMonth() + 1, 20);
@@ -138,8 +167,7 @@ function construirDiasDoCiclo(cycleId) {
   let semanaIndex = 1;
 
   while (cursor <= dataFim) {
-    const dayOfWeek = cursor.getDay(); // 0 = Dom, 6 = Sáb
-    // Nova semana começa toda segunda-feira (exceto se já for o primeiro dia do ciclo)
+    const dayOfWeek = cursor.getDay();
     if (dayOfWeek === 1 && dias.length > 0) {
       semanaIndex++;
     }
@@ -191,7 +219,6 @@ document.getElementById("login-form").addEventListener("submit", async (e) => {
       }
       colaborador = data.colaborador;
     } else {
-      // Modo demonstração local
       const nomeNorm = normalizarTexto(nomeInput);
       const encontrado = DEMO_EFETIVO.find(
         item =>
@@ -260,7 +287,6 @@ async function carregarCicloSelecionado() {
     if (raw) registrosSalvos = JSON.parse(raw);
   }
 
-  // Mescla registros salvos nos dias do ciclo
   registrosSalvos.forEach(reg => {
     const dia = cycleDays.find(d => d.dataISO === reg.dataISO);
     if (dia) {
@@ -280,7 +306,6 @@ document.getElementById("btn-save-all").addEventListener("click", async () => {
   btn.disabled = true;
   statusEl.textContent = "Salvando...";
 
-  // Filtra apenas dias que possuem entrada ou saída preenchida
   const payloadRegistros = cycleDays
     .filter(d => d.entrada || d.saida)
     .map(d => ({
@@ -338,7 +363,6 @@ function calcularMinutosDia(dia) {
 
   if (ent === null || sai === null) return 0;
   let diff = sai - ent - alm;
-  // Suporte caso turno vire a meia-noite
   if (sai < ent) {
     diff = (24 * 60 - ent) + sai - alm;
   }
@@ -362,7 +386,6 @@ function recalcularTudo() {
       totalMinExtrasFds += dia.totalMin;
     }
 
-    // Agrupamento semanal
     if (!semanasMap.has(dia.semanaIndex)) {
       semanasMap.set(dia.semanaIndex, {
         index: dia.semanaIndex,
@@ -383,12 +406,10 @@ function recalcularTudo() {
     }
   });
 
-  // Meta proporcional aos dias úteis do ciclo (42h/sem = 8h24m por dia útil)
   const metaCicloMin = Math.round(diasUteisCount * META_DIARIA_UTIL_MIN);
   const saldoCicloMin = totalMinNormais - metaCicloMin;
   const pct = metaCicloMin > 0 ? Math.min(100, Math.round((totalMinNormais / metaCicloMin) * 100)) : 0;
 
-  // Atualiza Cards Principais
   document.getElementById("dias-uteis-count").textContent = diasUteisCount;
   document.getElementById("meta-ciclo-display").textContent = minutosParaHHMM(metaCicloMin);
   document.getElementById("horas-normais-display").textContent = minutosParaHHMM(totalMinNormais);
@@ -419,8 +440,6 @@ function renderizarCardsSemanais(semanas) {
   container.innerHTML = "";
 
   semanas.forEach(sem => {
-    // Se a semana dentro do ciclo tiver os 5 dias úteis, meta = 42:00.
-    // Nas semanas de borda (início dia 21 ou fim dia 20), calcula proporcional aos dias úteis daquela fatia.
     const metaSemanaMin = Math.round(sem.diasUteis * META_DIARIA_UTIL_MIN);
     const diff = sem.minNormais - metaSemanaMin;
 
@@ -453,7 +472,7 @@ function renderizarCardsSemanais(semanas) {
 }
 
 // ==========================================
-// RENDERIZAÇÃO DA TABELA DIÁRIA
+// RENDERIZAÇÃO DA TABELA DIÁRIA (COM DATA-LABELS PARA MOBILE)
 // ==========================================
 
 function renderizarTabela() {
@@ -469,22 +488,21 @@ function renderizarTabela() {
       : `<span class="badge-type badge-normal">Dia Útil</span>`;
 
     tr.innerHTML = `
-      <td><strong>${dia.dataBR}</strong></td>
-      <td>${dia.diaSemanaNome}</td>
-      <td>${badge}</td>
-      <td><input type="time" class="time-input" data-idx="${idx}" data-field="entrada" value="${dia.entrada}"></td>
-      <td><input type="time" class="time-input" data-idx="${idx}" data-field="almoco" value="${dia.almoco}"></td>
-      <td><input type="time" class="time-input" data-idx="${idx}" data-field="saida" value="${dia.saida}"></td>
-      <td class="day-total ${dia.isWeekend && dia.totalMin > 0 ? 'text-extra' : ''}" id="day-total-${idx}">
+      <td data-label="Data"><strong>${dia.dataBR}</strong></td>
+      <td data-label="Dia da Semana">${dia.diaSemanaNome}</td>
+      <td data-label="Tipo">${badge}</td>
+      <td data-label="Entrada"><input type="time" class="time-input" data-idx="${idx}" data-field="entrada" value="${dia.entrada}"></td>
+      <td data-label="Almoço"><input type="time" class="time-input" data-idx="${idx}" data-field="almoco" value="${dia.almoco}"></td>
+      <td data-label="Saída"><input type="time" class="time-input" data-idx="${idx}" data-field="saida" value="${dia.saida}"></td>
+      <td data-label="Total do Dia" class="day-total ${dia.isWeekend && dia.totalMin > 0 ? 'text-extra' : ''}" id="day-total-${idx}">
         ${minutosParaHHMM(dia.totalMin)}
       </td>
-      <td><button type="button" class="btn-clear-row" data-idx="${idx}">Limpar</button></td>
+      <td data-label="Ação"><button type="button" class="btn-clear-row" data-idx="${idx}">Limpar</button></td>
     `;
 
     tbody.appendChild(tr);
   });
 
-  // Listeners de alteração de horário
   tbody.querySelectorAll(".time-input").forEach(input => {
     input.addEventListener("change", (e) => {
       const idx = Number(e.target.dataset.idx);
@@ -498,7 +516,6 @@ function renderizarTabela() {
     });
   });
 
-  // Listeners de limpar linha
   tbody.querySelectorAll(".btn-clear-row").forEach(btn => {
     btn.addEventListener("click", (e) => {
       const idx = Number(e.target.dataset.idx);
