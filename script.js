@@ -3,7 +3,7 @@
  * Cole abaixo a URL gerada ao implantar o Code.gs como App da Web.
  * Se deixar vazio (""), o sistema roda em modo local/demonstração para testes.
  */
-const API_URL = "";
+const API_URL = "https://script.google.com/macros/s/AKfycbxiPPt4LEg5sj0CMsodJfhzFfjB5JUZdLIlJYW9KrImVYZ-s8a09pU5ucmj-Im5pYrNoA/exec";
 
 // Meta semanal padrão: 42 horas = 2520 minutos (5 dias úteis = 8h24m ou 504 min/dia)
 const META_SEMANAL_MIN = 42 * 60;
